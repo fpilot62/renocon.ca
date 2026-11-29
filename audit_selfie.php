@@ -7,55 +7,77 @@
  */
 declare(strict_types=1);
 
-require_once __DIR__ . '/db.php';
-
+require_once __DIR__ . '/engine/privacy_lib.php';
+privacy_configure_session();
 if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
-if (empty($_SESSION['user_id']) || (int)($_SESSION['user_level'] ?? 99) >= 30) {
-    http_response_code(403);
-    header('Content-Type: text/plain; charset=UTF-8');
-    echo 'Access Denied.';
+require_once __DIR__ . '/db.php';
+
+function sa_selfie_blank(): void
+{
+    $gif = base64_decode('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7');
+    if (!headers_sent()) {
+        http_response_code(200);
+        header('Content-Type: image/gif');
+        header('Cache-Control: private, max-age=60');
+        header('X-Content-Type-Options: nosniff');
+        header('Content-Length: ' . (string)strlen($gif));
+    }
+    echo $gif;
     exit;
+}
+
+function sa_selfie_level(): int
+{
+    if (isset($_SESSION['user_level']) && $_SESSION['user_level'] !== '') {
+        return (int)$_SESSION['user_level'];
+    }
+    if (isset($_SESSION['user_role']) && $_SESSION['user_role'] !== '') {
+        return (int)$_SESSION['user_role'];
+    }
+    return 99;
 }
 
 $aid = isset($_GET['id']) ? (int)$_GET['id'] : 0;
 $kind = strtolower(trim((string)($_GET['k'] ?? 'in')));
 $thumb = isset($_GET['t']) && (string)$_GET['t'] === '1';
 if ($aid < 1 || !in_array($kind, ['in', 'out'], true)) {
-    http_response_code(400);
-    header('Content-Type: text/plain; charset=UTF-8');
-    echo 'Bad request.';
-    exit;
+    sa_selfie_blank();
 }
 
 $col = ($kind === 'out') ? 'selfie_out' : 'selfie_in';
-$sess_user_level = isset($_SESSION['user_level']) ? (int)$_SESSION['user_level'] : 99;
-$org_id = (int)($_SESSION['org_id'] ?? 0);
+$level = sa_selfie_level();
+$userId = (int)($_SESSION['user_id'] ?? 0);
+if ($userId <= 0) {
+    sa_selfie_blank();
+}
 
 try {
-    $sql = "SELECT `$col` AS blob_val, org_id FROM attendance WHERE id = ? LIMIT 1";
+    $sql = "SELECT `$col` AS blob_val, org_id, site_id FROM attendance WHERE id = ? LIMIT 1";
     $stmt = $pdo->prepare($sql);
     $stmt->execute([$aid]);
     $row = $stmt->fetch(PDO::FETCH_ASSOC);
 } catch (Throwable $e) {
-    http_response_code(500);
-    header('Content-Type: text/plain; charset=UTF-8');
-    echo 'Lookup failed.';
-    exit;
+    sa_selfie_blank();
 }
 
 if (!$row) {
-    http_response_code(404);
-    header('Content-Type: text/plain; charset=UTF-8');
-    echo 'Not found.';
-    exit;
+    sa_selfie_blank();
 }
-if ($sess_user_level > 10 && $org_id > 0 && (int)($row['org_id'] ?? 0) !== $org_id) {
-    http_response_code(403);
-    header('Content-Type: text/plain; charset=UTF-8');
-    echo 'Access Denied.';
-    exit;
+if ($level > 20) {
+    if (!function_exists('sip_menu_page_granted')) {
+        require_once __DIR__ . '/engine/MENU_MIN_ROLE.php';
+    }
+    if (!function_exists('att_shift_site_allowed')) {
+        require_once __DIR__ . '/engine/attendance_integrity_lib.php';
+    }
+    $sessionOrg = (int)($_SESSION['org_id'] ?? 0);
+    $siteId = (int)($row['site_id'] ?? 0);
+    if (!sip_menu_page_granted($pdo, $level, 'staff_audit.php')
+        || !att_shift_site_allowed($pdo, $level, $sessionOrg, $userId, $siteId)) {
+        sa_selfie_blank();
+    }
 }
 
 $raw = (string)($row['blob_val'] ?? '');
