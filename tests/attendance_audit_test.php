@@ -99,6 +99,15 @@ check('a failed log does not throw', true);
 aa_log($pdo, 'nope', 10, null, null, '');
 check('unknown actions are ignored', true);
 
+$page = file_get_contents(__DIR__ . '/../attendance_audit.php');
+check('history page uses the menu grant', strpos($page, "att_require_menu_page(\$pdo, 'attendance_audit.php', false)") !== false);
+check('history page does not require a payroll admin', strpos($page, 'ps_require_payroll_admin') === false);
+check('history page does not insert a menu row', strpos($page, 'INSERT INTO menu_manager') === false);
+check('history page limits a punch to the store scope', strpos($page, 'att_shift_site_allowed') !== false);
+check('history page uses the styled error page', strpos($page, 'render_error_page(') !== false);
+exec('php -l ' . escapeshellarg(__DIR__ . '/../attendance_audit.php') . ' 2>&1', $lintOut, $lintCode);
+check('attendance_audit.php parses', $lintCode === 0);
+
 if ($fail > 0) {
     echo "$fail failed\n";
     exit(1);

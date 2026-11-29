@@ -4,6 +4,7 @@ ob_start();
 if (session_status() === PHP_SESSION_NONE) { session_start(); }
 require_once 'db.php';
 require_once __DIR__ . '/engine/attendance_integrity_lib.php';
+require_once __DIR__ . '/engine/error_page.php';
 require_once __DIR__ . '/engine/attendance_audit_lib.php';
 require_once 'engine/menu_generator.php';
 
@@ -17,7 +18,7 @@ $shift_id = $_GET['id'] ?? null;
 $msg = "";
 $status = "";
 
-if (!$shift_id) { die("Invalid Shift ID"); }
+if (!$shift_id) { render_error_page('Invalid Shift ID', 'Invalid Shift ID', 200); }
 
 // 2. HANDLE UPDATES
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_full_shift'])) {
@@ -32,8 +33,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_full_shift']))
     }
     if (!att_shift_site_allowed($pdo, $editLevel, $editOrg, $editUser, $currentSite)
         || !att_shift_site_allowed($pdo, $editLevel, $editOrg, $editUser, $postedSite)) {
-        http_response_code(403);
-        die('Access Denied.');
+        render_error_page('Access Denied', 'Access Denied.', 403);
     }
     try {
         $pdo->beginTransaction();
@@ -74,10 +74,9 @@ $stmt = $pdo->prepare("SELECT a.*, u.Name FROM attendance a JOIN users u ON a.us
 $stmt->execute([$shift_id]);
 $shift = $stmt->fetch();
 
-if (!$shift) { die("Shift Not Found"); }
+if (!$shift) { render_error_page('Shift Not Found', 'Shift Not Found', 200); }
 if (!att_shift_site_allowed($pdo, $editLevel, $editOrg, $editUser, (int)$shift['site_id'])) {
-    http_response_code(403);
-    die('Access Denied.');
+    render_error_page('Access Denied', 'Access Denied.', 403);
 }
 
 // Fetch sites for the dropdown. Supervisors only see their own stores.

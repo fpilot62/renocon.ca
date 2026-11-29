@@ -60,8 +60,10 @@ function att_require_menu_page(PDO $pdo, string $script, bool $json = false): vo
             echo json_encode(['success' => false, 'status' => 'error', 'error' => 'Access Denied.']);
             exit;
         }
-        http_response_code(401);
-        exit('Access Denied.');
+        if (!function_exists('render_error_page')) {
+            require_once __DIR__ . '/error_page.php';
+        }
+        render_error_page('Access Denied', 'Access Denied.', 401);
     }
     $level = (int)($_SESSION['user_level'] ?? $_SESSION['user_role'] ?? 99);
     if (!function_exists('sip_menu_page_granted')) {
@@ -76,8 +78,10 @@ function att_require_menu_page(PDO $pdo, string $script, bool $json = false): vo
         echo json_encode(['success' => false, 'status' => 'error', 'error' => 'Access Denied.']);
         exit;
     }
-    http_response_code(403);
-    exit('Access Denied.');
+    if (!function_exists('render_error_page')) {
+        require_once __DIR__ . '/error_page.php';
+    }
+    render_error_page('Access Denied', 'Access Denied.', 403);
 }
 
 /** Site ids saved on the user. Empty means "every active site in their org". */
