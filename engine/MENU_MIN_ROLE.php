@@ -85,7 +85,12 @@ function sip_menu_min_role_sql(): array
 function sip_menu_fetch_for_login(PDO $pdo, int $user_lvl): array
 {
     $gate = sip_menu_min_role_sql();
-    $sql = 'SELECT * FROM menu_manager WHERE ' . $gate['where']
+    $where = $gate['where'];
+    // Staff see Clock in, Punch In, and Request Timeoff. Alarm (1000) stays off their menu.
+    if ($user_lvl >= 40 && $user_lvl < 1000) {
+        $where .= ' AND UserRole < 1000';
+    }
+    $sql = 'SELECT * FROM menu_manager WHERE ' . $where
          . ' ORDER BY ParentID ASC, SortOrder ASC';
     $stmt = $pdo->prepare($sql);
     $stmt->execute([$gate['param'] => $user_lvl]);
@@ -119,7 +124,11 @@ function sip_menu_page_granted(PDO $pdo, int $userLevel, string $script): bool
         if ((int)$active !== 1 && strtolower(trim((string)$active)) !== '1') {
             continue;
         }
-        if ((int)($row['UserRole'] ?? 0) >= $userLevel) {
+        $role = (int)($row['UserRole'] ?? 0);
+        if ($userLevel >= 40 && $userLevel < 1000 && $role >= 1000) {
+            continue;
+        }
+        if ($role >= $userLevel) {
             return true;
         }
     }
