@@ -14,15 +14,17 @@ require_once __DIR__ . '/engine/privacy_lib.php';
 privacy_boot_web();
 require_once __DIR__ . '/engine/attendance_integrity_lib.php';
 require_once __DIR__ . '/engine/attendance_audit_lib.php';
-payroll_require_admin(false, 'Staff audit is for admins only.');
 require_once 'db.php';
+att_require_menu_page($pdo, 'staff_audit.php', false);
 if (is_file(__DIR__ . '/engine/auto_break_lib.php')) {
     require_once __DIR__ . '/engine/auto_break_lib.php';
 }
 if (is_file(__DIR__ . '/payroll_scope.php')) {
     require_once __DIR__ . '/payroll_scope.php';
 }
-payroll_require_scope_admin();
+if ((int)($_SESSION['user_level'] ?? 99) <= 20) {
+    payroll_require_scope_admin();
+}
 
 if (file_exists('engine/menu_generator.php')) {
     require_once 'engine/menu_generator.php';
@@ -127,7 +129,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 echo json_encode(['success' => false, 'error' => 'Original attendance shift row not found.']);
                 exit;
             }
-            privacy_require_business($pdo, (int)($src['org_id'] ?? 0), 'employee', 'staff_audit.php', true, 20, 'update');
+            if ((int)($_SESSION['user_level'] ?? 99) <= 20) {
+                privacy_require_business($pdo, (int)($src['org_id'] ?? 0), 'employee', 'staff_audit.php', true, 20, 'update');
+            } elseif (!att_shifts_sites_allowed($pdo, (int)($_SESSION['user_level'] ?? 99), (int)($_SESSION['org_id'] ?? 0), (int)($_SESSION['user_id'] ?? 0), [$target_id])) {
+                echo json_encode(['success' => false, 'error' => 'Access Denied.']);
+                exit;
+            }
 
             $insQuery = "INSERT INTO attendance 
                 (org_id, site_id, flag_reason, is_flagged, user_id, status, clock_in, clock_out, travel_time_hours, approved_hours, hourly_rate, official_rate, manager_notes, lat_in, lng_in, lat_out, lng_out, is_processed, payout_status, remarks, transfer_status) 
@@ -203,10 +210,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $org_raw_del = $_POST['org_id'] ?? ($_GET['org_id'] ?? 0);
             if ($sess_user_level <= 10) {
                 $scope_org = (int)$org_raw_del;
-            } elseif ((int)$org_raw_del > 0 && (int)$org_raw_del !== $scope_org) {
+            } elseif ($sess_user_level <= 20 && (int)$org_raw_del > 0 && (int)$org_raw_del !== $scope_org) {
                 $scope_org = (int)$org_raw_del;
             }
-            privacy_require_business($pdo, $scope_org, 'employee', 'staff_audit.php', false, 20, 'update');
+            if ($sess_user_level <= 20) {
+                privacy_require_business($pdo, $scope_org, 'employee', 'staff_audit.php', false, 20, 'update');
+            } elseif (!att_shifts_sites_allowed($pdo, $sess_user_level, (int)($_SESSION['org_id'] ?? 0), (int)($_SESSION['user_id'] ?? 0), $clean_ids)) {
+                http_response_code(403);
+                die('Access Denied.');
+            }
             $delQuery = att_soft_delete_sql(count($clean_ids), $restrict);
             $delParams = array_merge([(int)($_SESSION['user_id'] ?? 0)], $clean_ids);
             if ($restrict) {
@@ -227,7 +239,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
     // Real-time update processor for break configurations
     if ($_POST['action'] === 'update_breaks' && !empty($_POST['shift_id'])) {
         $shift_id = (int)$_POST['shift_id'];
-        privacy_require_business($pdo, privacy_attendance_org($pdo, $shift_id), 'employee', 'staff_audit.php', false, 20, 'update');
+        if ($sess_user_level <= 20) {
+            privacy_require_business($pdo, privacy_attendance_org($pdo, $shift_id), 'employee', 'staff_audit.php', false, 20, 'update');
+        } elseif (!att_shifts_sites_allowed($pdo, $sess_user_level, (int)($_SESSION['org_id'] ?? 0), (int)($_SESSION['user_id'] ?? 0), [$shift_id])) {
+            http_response_code(403);
+            die('Access Denied.');
+        }
 
         // Wipe existing child links to overwrite cleanly. Leave system auto rows
         // alone while the feature is off; the cleanup removes those by source.
@@ -382,13 +399,18 @@ if (!$sa_is_super) {
     $selected_org = ($org_raw === '' || $org_raw === 'all') ? 0 : (int)$org_raw;
 }
 $privacy_scope_org = $sa_is_super ? (int)$selected_org : (int)($_SESSION['org_id'] ?? 0);
-if (!$sa_is_super) {
+if (!$sa_is_super && $sess_user_level <= 20) {
     $asked_org = (int)($_GET['org_id'] ?? $_POST['org_id'] ?? 0);
     if ($asked_org > 0 && $asked_org !== $privacy_scope_org) {
         $privacy_scope_org = $asked_org;
     }
 }
-privacy_require_business($pdo, $privacy_scope_org, 'employee', 'staff_audit.php', false, 20, 'view');
+if ($sess_user_level <= 20) {
+    privacy_require_business($pdo, $privacy_scope_org, 'employee', 'staff_audit.php', false, 20, 'view');
+} elseif ($privacy_scope_org !== (int)($_SESSION['org_id'] ?? 0)) {
+    http_response_code(403);
+    die('Access Denied.');
+}
 if ($privacy_scope_org > 0) {
     try {
         $fixSql = "UPDATE attendance a
@@ -577,6 +599,27 @@ if (!empty($from_date) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $from_date)) {
 if (!empty($to_date) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $to_date)) {
     $where[] = "DATE(a.clock_in) <= :to_date";
     $params[':to_date'] = $to_date;
+}
+if ($sess_user_level > 20) {
+    $storeIds = [];
+    foreach ((array)$sites as $__store) {
+        $storeSid = (int)($__store['Sid'] ?? $__store['id'] ?? $__store['SId'] ?? 0);
+        if ($storeSid > 0) {
+            $storeIds[$storeSid] = $storeSid;
+        }
+    }
+    if (!$storeIds) {
+        $where[] = '1=0';
+    } elseif (empty($site_ids)) {
+        $site_ids = array_values($storeIds);
+    } else {
+        $site_ids = array_values(array_filter($site_ids, static function ($id) use ($storeIds) {
+            return isset($storeIds[(int)$id]);
+        }));
+        if (!$site_ids) {
+            $where[] = '1=0';
+        }
+    }
 }
 if (!empty($site_ids)) {
     // Match display JOIN: imported/legacy rows may show site via primary_site_id

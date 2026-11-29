@@ -3,13 +3,15 @@
 ob_start();
 if (session_status() === PHP_SESSION_NONE) { session_start(); }
 require_once 'db.php';
+require_once __DIR__ . '/engine/attendance_integrity_lib.php';
 require_once __DIR__ . '/engine/attendance_audit_lib.php';
 require_once 'engine/menu_generator.php';
 
-// 1. SECURITY
-if (!isset($_SESSION['user_level']) || $_SESSION['user_level'] > 20) {
-    die("Access Denied: Admin privileges required.");
-}
+// Menu Manager Min. Role. Admins and superadmins always pass.
+att_require_menu_page($pdo, 'edit_shift.php', false);
+$editLevel = (int)($_SESSION['user_level'] ?? 99);
+$editOrg = (int)($_SESSION['org_id'] ?? 0);
+$editUser = (int)($_SESSION['user_id'] ?? 0);
 
 $shift_id = $_GET['id'] ?? null;
 $msg = "";
@@ -19,6 +21,20 @@ if (!$shift_id) { die("Invalid Shift ID"); }
 
 // 2. HANDLE UPDATES
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_full_shift'])) {
+    $postedSite = (int)($_POST['site_id'] ?? 0);
+    $currentSite = 0;
+    try {
+        $cur = $pdo->prepare('SELECT site_id FROM attendance WHERE id = ? LIMIT 1');
+        $cur->execute([(int)$shift_id]);
+        $currentSite = (int)$cur->fetchColumn();
+    } catch (Throwable $e) {
+        $currentSite = 0;
+    }
+    if (!att_shift_site_allowed($pdo, $editLevel, $editOrg, $editUser, $currentSite)
+        || !att_shift_site_allowed($pdo, $editLevel, $editOrg, $editUser, $postedSite)) {
+        http_response_code(403);
+        die('Access Denied.');
+    }
     try {
         $pdo->beginTransaction();
 
@@ -59,10 +75,18 @@ $stmt->execute([$shift_id]);
 $shift = $stmt->fetch();
 
 if (!$shift) { die("Shift Not Found"); }
+if (!att_shift_site_allowed($pdo, $editLevel, $editOrg, $editUser, (int)$shift['site_id'])) {
+    http_response_code(403);
+    die('Access Denied.');
+}
 
-// Fetch All Sites for the dropdown
-$sites_stmt = $pdo->query("SELECT SId, nick_name FROM sites ORDER BY nick_name ASC");
-$all_sites = $sites_stmt->fetchAll();
+// Fetch sites for the dropdown. Supervisors only see their own stores.
+if ($editLevel > 20) {
+    $all_sites = att_store_scope_rows($pdo, $editLevel, $editOrg, $editUser);
+} else {
+    $sites_stmt = $pdo->query("SELECT SId, nick_name FROM sites ORDER BY nick_name ASC");
+    $all_sites = $sites_stmt->fetchAll();
+}
 
 $b_stmt = $pdo->prepare("SELECT * FROM breaks WHERE shift_id = ? ORDER BY break_start ASC");
 $b_stmt->execute([$shift_id]);

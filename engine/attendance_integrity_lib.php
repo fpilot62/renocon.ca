@@ -47,6 +47,168 @@ function payroll_require_admin(bool $json, string $adminMessage = 'Admins only.'
     exit($adminMessage);
 }
 
+function att_require_menu_page(PDO $pdo, string $script, bool $json = false): void
+{
+    if (session_status() === PHP_SESSION_NONE) {
+        session_start();
+    }
+    $userId = $_SESSION['user_id'] ?? null;
+    if ($userId === null || $userId === '') {
+        if ($json) {
+            http_response_code(401);
+            header('Content-Type: application/json; charset=UTF-8');
+            echo json_encode(['success' => false, 'status' => 'error', 'error' => 'Access Denied.']);
+            exit;
+        }
+        http_response_code(401);
+        exit('Access Denied.');
+    }
+    $level = (int)($_SESSION['user_level'] ?? $_SESSION['user_role'] ?? 99);
+    if (!function_exists('sip_menu_page_granted')) {
+        require_once __DIR__ . '/MENU_MIN_ROLE.php';
+    }
+    if (sip_menu_page_granted($pdo, $level, $script)) {
+        return;
+    }
+    if ($json) {
+        http_response_code(403);
+        header('Content-Type: application/json; charset=UTF-8');
+        echo json_encode(['success' => false, 'status' => 'error', 'error' => 'Access Denied.']);
+        exit;
+    }
+    http_response_code(403);
+    exit('Access Denied.');
+}
+
+/** Site ids saved on the user. Empty means "every active site in their org". */
+function att_user_assigned_site_ids(PDO $pdo, int $userId): array
+{
+    $raw = trim((string)($_SESSION['assigned_site_ids'] ?? ''));
+    if ($raw === '' && $userId > 0) {
+        try {
+            $st = $pdo->prepare('SELECT assigned_site_ids FROM users WHERE id = ? LIMIT 1');
+            $st->execute([$userId]);
+            $raw = trim((string)($st->fetchColumn() ?: ''));
+            $_SESSION['assigned_site_ids'] = $raw;
+        } catch (Throwable $e) {
+            $raw = '';
+        }
+    }
+    $clean = preg_replace('/[^0-9,]/', '', $raw) ?? '';
+    if ($clean === '' || !preg_match('/[0-9]/', $clean)) {
+        return [];
+    }
+    $ids = [];
+    foreach (explode(',', $clean) as $part) {
+        $n = (int)$part;
+        if ($n > 0) {
+            $ids[$n] = $n;
+        }
+    }
+    return array_values($ids);
+}
+
+/**
+ * Admins and superadmins are not limited here. Everyone else may use a site
+ * only when it belongs to their org and is in assigned_site_ids, or, when
+ * that list is empty, when the site is active in their org.
+ */
+function att_shift_site_allowed(PDO $pdo, int $userLevel, int $sessionOrg, int $userId, int $siteId): bool
+{
+    if ($userLevel <= 20) {
+        return true;
+    }
+    if ($siteId <= 0 || $sessionOrg <= 0) {
+        return false;
+    }
+    try {
+        $st = $pdo->prepare('SELECT org_id, status FROM sites WHERE SId = ? LIMIT 1');
+        $st->execute([$siteId]);
+        $site = $st->fetch(PDO::FETCH_ASSOC);
+    } catch (Throwable $e) {
+        return false;
+    }
+    if (!$site || (int)$site['org_id'] !== $sessionOrg) {
+        return false;
+    }
+    $assigned = att_user_assigned_site_ids($pdo, $userId);
+    if ($assigned) {
+        return in_array($siteId, $assigned, true);
+    }
+    if (!function_exists('sip_site_status_is_active')) {
+        $lib = __DIR__ . '/site_status_lib.php';
+        if (is_file($lib)) {
+            require_once $lib;
+        }
+    }
+    if (function_exists('sip_site_status_is_active')) {
+        return sip_site_status_is_active($site['status'] ?? '');
+    }
+    return true;
+}
+
+function att_shifts_sites_allowed(PDO $pdo, int $userLevel, int $sessionOrg, int $userId, array $shiftIds): bool
+{
+    if ($userLevel <= 20) {
+        return true;
+    }
+    $ids = [];
+    foreach ($shiftIds as $id) {
+        $n = (int)$id;
+        if ($n > 0) {
+            $ids[$n] = $n;
+        }
+    }
+    if (!$ids) {
+        return false;
+    }
+    $ph = implode(',', array_fill(0, count($ids), '?'));
+    try {
+        $st = $pdo->prepare("SELECT id, site_id FROM attendance WHERE id IN ($ph)");
+        $st->execute(array_values($ids));
+        $rows = $st->fetchAll(PDO::FETCH_ASSOC);
+    } catch (Throwable $e) {
+        return false;
+    }
+    if (count($rows) !== count($ids)) {
+        return false;
+    }
+    foreach ($rows as $row) {
+        if (!att_shift_site_allowed($pdo, $userLevel, $sessionOrg, $userId, (int)$row['site_id'])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+function att_store_scope_rows(PDO $pdo, int $userLevel, int $sessionOrg, int $userId): array
+{
+    if ($userLevel <= 20 || $sessionOrg <= 0) {
+        return [];
+    }
+    $assigned = att_user_assigned_site_ids($pdo, $userId);
+    try {
+        if ($assigned) {
+            $ph = implode(',', array_fill(0, count($assigned), '?'));
+            $st = $pdo->prepare("SELECT SId, nick_name, org_id FROM sites WHERE org_id = ? AND SId IN ($ph) ORDER BY nick_name ASC");
+            $st->execute(array_merge([$sessionOrg], $assigned));
+            return $st->fetchAll(PDO::FETCH_ASSOC);
+        }
+        if (!function_exists('sip_sites_active_sql')) {
+            $lib = __DIR__ . '/site_status_lib.php';
+            if (is_file($lib)) {
+                require_once $lib;
+            }
+        }
+        $active = function_exists('sip_sites_active_sql') ? sip_sites_active_sql('') : '1=1';
+        $st = $pdo->prepare("SELECT SId, nick_name, org_id FROM sites WHERE org_id = ? AND $active ORDER BY nick_name ASC");
+        $st->execute([$sessionOrg]);
+        return $st->fetchAll(PDO::FETCH_ASSOC);
+    } catch (Throwable $e) {
+        return [];
+    }
+}
+
 function payroll_require_scope_admin(): void
 {
     $scope = __DIR__ . '/../payroll_scope.php';
