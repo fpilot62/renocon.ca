@@ -1,7 +1,8 @@
 <?php
 /**
  * Path: /attendance_audit.php
- * Who changed an attendance row. Payroll admins only. One organization at a time.
+ * Who changed an attendance row. Admins always. Everyone else needs the
+ * Attendance History menu grant, and only their own stores.
  */
 require_once __DIR__ . '/engine/privacy_lib.php';
 privacy_boot_web();
@@ -9,8 +10,10 @@ require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/payroll_scope.php';
 require_once __DIR__ . '/engine/menu_generator.php';
 require_once __DIR__ . '/engine/attendance_audit_lib.php';
+require_once __DIR__ . '/engine/attendance_integrity_lib.php';
+require_once __DIR__ . '/engine/error_page.php';
 
-ps_require_payroll_admin();
+att_require_menu_page($pdo, 'attendance_audit.php', false);
 $actorId = (int)$_SESSION['user_id'];
 $isSuper = ps_is_superadmin();
 $sessionOrg = ps_org_id();
@@ -20,13 +23,11 @@ if ($isSuper) {
 } else {
     $orgId = $sessionOrg;
     if ($requested > 0 && $requested !== $orgId) {
-        http_response_code(403);
-        exit('That organization is outside your access.');
+        render_error_page('Access Denied', 'That organization is outside your access.', 403);
     }
 }
 if ($orgId <= 0) {
-    http_response_code(403);
-    exit('No organization is selected.');
+    render_error_page('Access Denied', 'No organization is selected.', 403);
 }
 
 $orgs = [];
@@ -36,40 +37,6 @@ if ($isSuper) {
     } catch (Throwable $e) {
         $orgs = [];
     }
-}
-
-try {
-    $have = array_flip($pdo->query('SHOW COLUMNS FROM menu_manager')->fetchAll(PDO::FETCH_COLUMN) ?: []);
-    $exists = $pdo->prepare('SELECT MenuID FROM menu_manager WHERE LinkURL LIKE ? LIMIT 1');
-    $exists->execute(['%attendance_audit.php%']);
-    if (!$exists->fetchColumn() && $have) {
-        $parent = $pdo->query("SELECT MenuID, Module FROM menu_manager WHERE (ParentID = 0 OR ParentID IS NULL) AND UPPER(TRIM(MenuTitle)) IN ('ADMIN','PAYROLL') ORDER BY MenuID ASC LIMIT 1");
-        $prow = $parent ? $parent->fetch(PDO::FETCH_ASSOC) : false;
-        $data = [
-            'MenuTitle' => 'Attendance history',
-            'LinkURL' => 'attendance_audit.php',
-            'ParentID' => (int)($prow['MenuID'] ?? 0),
-            'IsActive' => 1,
-            'UserRole' => 20,
-            'Module' => (string)($prow['Module'] ?? ''),
-            'SortOrder' => 920,
-        ];
-        $fields = [];
-        $holders = [];
-        $vals = [];
-        foreach ($data as $col => $val) {
-            if (!isset($have[$col])) {
-                continue;
-            }
-            $fields[] = '`' . $col . '`';
-            $holders[] = '?';
-            $vals[] = $val;
-        }
-        if ($fields) {
-            $pdo->prepare('INSERT INTO menu_manager (' . implode(',', $fields) . ') VALUES (' . implode(',', $holders) . ')')->execute($vals);
-        }
-    }
-} catch (Throwable $e) {
 }
 
 $employeeId = (int)($_GET['user_id'] ?? 0);
@@ -84,8 +51,44 @@ if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $to)) {
     $to = '';
 }
 
+$userLevel = (int)($_SESSION['user_level'] ?? $_SESSION['user_role'] ?? 99);
+$scopeUserId = (int)($_SESSION['user_id'] ?? 0);
+$storeLimited = $userLevel > 20;
+$allowedSiteIds = [];
+if ($storeLimited) {
+    if ($siteId > 0 && !att_shift_site_allowed($pdo, $userLevel, $orgId, $scopeUserId, $siteId)) {
+        render_error_page('Access Denied', 'Access Denied.', 403);
+    }
+    if ($attendanceId > 0) {
+        $punchSite = 0;
+        try {
+            $st = $pdo->prepare('SELECT site_id FROM attendance WHERE id = ? LIMIT 1');
+            $st->execute([$attendanceId]);
+            $punchSite = (int)($st->fetchColumn() ?: 0);
+            if ($punchSite <= 0) {
+                $st = $pdo->prepare('SELECT site_id FROM attendance_audit WHERE attendance_id = ? AND site_id > 0 ORDER BY id DESC LIMIT 1');
+                $st->execute([$attendanceId]);
+                $punchSite = (int)($st->fetchColumn() ?: 0);
+            }
+        } catch (Throwable $e) {
+            $punchSite = 0;
+        }
+        if ($punchSite <= 0 || !att_shift_site_allowed($pdo, $userLevel, $orgId, $scopeUserId, $punchSite)) {
+            render_error_page('Access Denied', 'Access Denied.', 403);
+        }
+    }
+    $sites = att_store_scope_rows($pdo, $userLevel, $orgId, $scopeUserId);
+    foreach ($sites as $scopeRow) {
+        $sid = (int)($scopeRow['SId'] ?? 0);
+        if ($sid > 0) {
+            $allowedSiteIds[$sid] = $sid;
+        }
+    }
+    $allowedSiteIds = array_values($allowedSiteIds);
+} else {
+    $sites = ps_list_sites($pdo, $orgId);
+}
 $users = ps_list_users($pdo, $orgId);
-$sites = ps_list_sites($pdo, $orgId);
 $rows = [];
 $tableReady = true;
 try {
@@ -110,6 +113,16 @@ try {
     if ($to !== '') {
         $where[] = 'created_at <= ?';
         $params[] = $to . ' 23:59:59';
+    }
+    if ($storeLimited) {
+        if (!$allowedSiteIds) {
+            $where[] = '1=0';
+        } else {
+            $where[] = 'site_id IN (' . implode(',', array_fill(0, count($allowedSiteIds), '?')) . ')';
+            foreach ($allowedSiteIds as $sid) {
+                $params[] = $sid;
+            }
+        }
     }
     $sql = 'SELECT * FROM attendance_audit WHERE ' . implode(' AND ', $where) . ' ORDER BY id DESC LIMIT 300';
     $st = $pdo->prepare($sql);

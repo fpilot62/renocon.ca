@@ -13,6 +13,7 @@ error_reporting(E_ALL);
 require_once __DIR__ . '/engine/privacy_lib.php';
 privacy_boot_web();
 require_once __DIR__ . '/engine/attendance_integrity_lib.php';
+require_once __DIR__ . '/engine/error_page.php';
 require_once __DIR__ . '/engine/attendance_audit_lib.php';
 require_once 'db.php';
 att_require_menu_page($pdo, 'staff_audit.php', false);
@@ -203,7 +204,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 exit;
             }
             if (!att_soft_delete_ready($pdo)) {
-                die("Run migrations/20261110_attendance_soft_delete.sql before deleting attendance.");
+                render_error_page('Not ready', 'Run migrations/20261110_attendance_soft_delete.sql before deleting attendance.', 200);
             }
             $restrict = true;
             $scope_org = (int)($_SESSION['org_id'] ?? 0);
@@ -216,8 +217,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             if ($sess_user_level <= 20) {
                 privacy_require_business($pdo, $scope_org, 'employee', 'staff_audit.php', false, 20, 'update');
             } elseif (!att_shifts_sites_allowed($pdo, $sess_user_level, (int)($_SESSION['org_id'] ?? 0), (int)($_SESSION['user_id'] ?? 0), $clean_ids)) {
-                http_response_code(403);
-                die('Access Denied.');
+                render_error_page('Access Denied', 'Access Denied.', 403);
             }
             $delQuery = att_soft_delete_sql(count($clean_ids), $restrict);
             $delParams = array_merge([(int)($_SESSION['user_id'] ?? 0)], $clean_ids);
@@ -242,8 +242,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
         if ($sess_user_level <= 20) {
             privacy_require_business($pdo, privacy_attendance_org($pdo, $shift_id), 'employee', 'staff_audit.php', false, 20, 'update');
         } elseif (!att_shifts_sites_allowed($pdo, $sess_user_level, (int)($_SESSION['org_id'] ?? 0), (int)($_SESSION['user_id'] ?? 0), [$shift_id])) {
-            http_response_code(403);
-            die('Access Denied.');
+            render_error_page('Access Denied', 'Access Denied.', 403);
         }
 
         // Wipe existing child links to overwrite cleanly. Leave system auto rows
@@ -408,8 +407,7 @@ if (!$sa_is_super && $sess_user_level <= 20) {
 if ($sess_user_level <= 20) {
     privacy_require_business($pdo, $privacy_scope_org, 'employee', 'staff_audit.php', false, 20, 'view');
 } elseif ($privacy_scope_org !== (int)($_SESSION['org_id'] ?? 0)) {
-    http_response_code(403);
-    die('Access Denied.');
+    render_error_page('Access Denied', 'Access Denied.', 403);
 }
 if ($privacy_scope_org > 0) {
     try {
@@ -893,7 +891,7 @@ try {
 
 } catch (Exception $e) { 
     $rows = [];
-    die("Data Load Error: " . $e->getMessage()); 
+    render_error_page('Data Load Error', 'Data Load Error: ' . $e->getMessage(), 200); 
 }
 
 $manual_org_mismatch = 0;
