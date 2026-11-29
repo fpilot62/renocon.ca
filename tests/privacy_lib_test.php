@@ -223,7 +223,7 @@ foreach ($pages as $page => $marker) {
     }
 }
 $auditPage = file_get_contents($root . '/staff_audit.php');
-check('staff audit requires an admin and a csrf token', strpos($auditPage, 'payroll_require_admin') !== false && strpos($auditPage, 'privacy_require_csrf') !== false && strpos($auditPage, 'PRIVACY_CSRF') !== false);
+check('staff audit follows the menu grant and keeps csrf', strpos($auditPage, 'att_require_menu_page') !== false && strpos($auditPage, 'staff_audit.php') !== false && strpos($auditPage, 'privacy_require_csrf') !== false && strpos($auditPage, 'PRIVACY_CSRF') !== false);
 check('staff audit cookie is httponly', strpos($auditPage, "'httponly' => true") !== false && strpos($auditPage, "'httponly' => false") === false);
 check('staff audit does not query every organization', strpos($auditPage, "\$where[] = '1=0'") !== false);
 $deletePage = file_get_contents($root . '/delete_attendance.php');

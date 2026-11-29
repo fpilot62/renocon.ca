@@ -9,12 +9,14 @@ require_once __DIR__ . '/engine/privacy_lib.php';
 privacy_boot_web();
 require_once __DIR__ . '/engine/attendance_integrity_lib.php';
 require_once __DIR__ . '/engine/attendance_audit_lib.php';
-payroll_require_admin(false, 'Manual attendance is for admins only.');
 
 error_reporting(E_ALL);
 
 require_once 'db.php';
-payroll_require_scope_admin();
+att_require_menu_page($pdo, 'manual_attendance.php', false);
+if ((int)($_SESSION['user_level'] ?? 99) <= 20) {
+    payroll_require_scope_admin();
+}
 
 if (file_exists('engine/menu_generator.php')) {
     require_once 'engine/menu_generator.php';
@@ -32,9 +34,12 @@ if ($is_super) {
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     privacy_require_csrf();
 }
-if ($selected_org > 0) {
+if ($sess_user_level <= 20 && $selected_org > 0) {
     privacy_require_business($pdo, $selected_org, 'employee', 'manual_attendance.php', false, 20, (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') ? 'update' : 'view');
-} elseif (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
+} elseif ($sess_user_level > 20 && $selected_org !== $session_org) {
+    http_response_code(403);
+    exit('Access Denied.');
+} elseif (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $selected_org <= 0) {
     http_response_code(403);
     exit('Choose an organization before adding a shift.');
 }
@@ -64,7 +69,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             $userStmt->execute([$target_user]);
             $userRow = $userStmt->fetch(PDO::FETCH_ASSOC) ?: [];
 
-            $decision = att_manual_shift_decision($siteRow, $userRow, $sess_user_level, $session_org, $selected_org);
+            if ($sess_user_level > 20) {
+                $sameOrg = (int)($siteRow['org_id'] ?? 0) > 0
+                    && (int)($siteRow['org_id'] ?? 0) === (int)($userRow['org_id'] ?? 0);
+                $decision = ($sameOrg && att_shift_site_allowed($pdo, $sess_user_level, $session_org, (int)($_SESSION['user_id'] ?? 0), $target_site))
+                    ? ['ok' => true, 'org_id' => (int)$siteRow['org_id'], 'error' => '']
+                    : ['ok' => false, 'org_id' => 0, 'error' => 'Access Denied.'];
+            } else {
+                $decision = att_manual_shift_decision($siteRow, $userRow, $sess_user_level, $session_org, $selected_org);
+            }
             if (!$decision['ok']) {
                 $form_error = $decision['error'];
             } else {
@@ -134,9 +147,13 @@ if ($selected_org > 0) {
     $rStmt->execute([$selected_org]);
     $roster = $rStmt->fetchAll(PDO::FETCH_ASSOC);
 
-    $sStmt = $pdo->prepare('SELECT SId, nick_name, org_id FROM sites WHERE org_id = ? ORDER BY nick_name ASC');
-    $sStmt->execute([$selected_org]);
-    $sites = $sStmt->fetchAll(PDO::FETCH_ASSOC);
+    if ($sess_user_level > 20) {
+        $sites = att_store_scope_rows($pdo, $sess_user_level, $session_org, (int)($_SESSION['user_id'] ?? 0));
+    } else {
+        $sStmt = $pdo->prepare('SELECT SId, nick_name, org_id FROM sites WHERE org_id = ? ORDER BY nick_name ASC');
+        $sStmt->execute([$selected_org]);
+        $sites = $sStmt->fetchAll(PDO::FETCH_ASSOC);
+    }
 }
 
 ?>

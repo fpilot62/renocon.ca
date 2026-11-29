@@ -93,6 +93,40 @@ function sip_menu_fetch_for_login(PDO $pdo, int $user_lvl): array
 }
 
 /**
+ * Same Min. Role rule as the left menu. Admins and superadmins (level 20
+ * and below) are always allowed. Anyone else may open the page only when
+ * Menu Manager has an active link for it whose UserRole is at least their
+ * role number (UserRole >= user_level).
+ */
+function sip_menu_page_granted(PDO $pdo, int $userLevel, string $script): bool
+{
+    if ($userLevel <= 20) {
+        return true;
+    }
+    $script = basename(str_replace('\\', '/', $script));
+    if ($script === '' || !preg_match('/^[A-Za-z0-9_.-]+$/', $script)) {
+        return false;
+    }
+    try {
+        $st = $pdo->prepare('SELECT UserRole, IsActive FROM menu_manager WHERE LinkURL LIKE ?');
+        $st->execute(['%' . $script . '%']);
+        $rows = $st->fetchAll(PDO::FETCH_ASSOC);
+    } catch (Throwable $e) {
+        return false;
+    }
+    foreach ($rows as $row) {
+        $active = $row['IsActive'] ?? 0;
+        if ((int)$active !== 1 && strtolower(trim((string)$active)) !== '1') {
+            continue;
+        }
+        if ((int)($row['UserRole'] ?? 0) >= $userLevel) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
  * Later agents: do not call sip_filter_menu_items_for_session() from the
  * left menu. That function hid Operations / Daily Report / Food Cost from
  * Supervisors when the company did not have an "operations" module.

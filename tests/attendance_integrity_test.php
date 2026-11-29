@@ -109,7 +109,7 @@ check('manual attendance does not default org to 1', strpos($manual, "\$_SESSION
 check('manual attendance asks the site for org', strpos($manual, 'att_manual_shift_decision') !== false && strpos($manual, 'SELECT SId, org_id FROM sites') !== false);
 check('manual dropdowns are prepared', strpos($manual, 'users WHERE org_id = ?') !== false && strpos($manual, 'sites WHERE org_id = ?') !== false);
 check('manual defaults the site from the employee', strpos($manual, 'data-primary-site') !== false && strpos($manual, 'applyEmployeePrimarySite') !== false);
-check('manual page requires an admin', strpos($manual, 'payroll_require_admin') !== false);
+check('manual page follows the menu grant', strpos($manual, 'att_require_menu_page') !== false && strpos($manual, 'manual_attendance.php') !== false);
 
 $audit = file_get_contents($root . '/staff_audit.php');
 check('staff audit soft-deletes', strpos($audit, 'att_soft_delete_sql') !== false);
