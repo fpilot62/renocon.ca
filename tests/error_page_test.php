@@ -33,6 +33,7 @@ check('staff audit keeps the migration wording', strpos($audit, 'Run migrations/
 check('menu grant keeps 401 and 403', strpos($lib, "render_error_page('Access Denied', 'Access Denied.', 401)") !== false && strpos($lib, "render_error_page('Access Denied', 'Access Denied.', 403)") !== false && strpos($lib, "exit('Access Denied.')") === false);
 check('json denials stay json', strpos($lib, "json_encode(['success' => false, 'status' => 'error', 'error' => 'Access Denied.'])") !== false);
 check('404 uses the helper', strpos($missing, "render_error_page('Page not found', 'File not found.', 404)") !== false);
+check('404.php itself sends status 404', strpos($missing, 'http_response_code(404)') !== false);
 
 $selfie = file_get_contents($root . '/audit_selfie.php');
 exec('php -l ' . escapeshellarg($root . '/audit_selfie.php') . ' 2>&1', $out, $code);
