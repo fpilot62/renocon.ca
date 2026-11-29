@@ -34,6 +34,18 @@ check('menu grant keeps 401 and 403', strpos($lib, "render_error_page('Access De
 check('json denials stay json', strpos($lib, "json_encode(['success' => false, 'status' => 'error', 'error' => 'Access Denied.'])") !== false);
 check('404 uses the helper', strpos($missing, "render_error_page('Page not found', 'File not found.', 404)") !== false);
 
+$selfie = file_get_contents($root . '/audit_selfie.php');
+exec('php -l ' . escapeshellarg($root . '/audit_selfie.php') . ' 2>&1', $out, $code);
+check('audit_selfie.php parses', $code === 0);
+check('selfie denial is an image, not text', strpos($selfie, "echo 'Access Denied.'") === false && strpos($selfie, 'sa_selfie_blank') !== false);
+check('selfie uses the staff-audit menu grant and store scope', strpos($selfie, "sip_menu_page_granted(\$pdo, \$level, 'staff_audit.php')") !== false && strpos($selfie, 'att_shift_site_allowed') !== false);
+check('admins and superadmins are not store-limited', strpos($selfie, 'if ($level > 20)') !== false);
+check('a missing user_level can come from user_role', strpos($selfie, "\$_SESSION['user_role']") !== false);
+$closeAt = strpos($audit, 'session_write_close');
+$docAt = strpos($audit, '<!DOCTYPE html>');
+check('staff audit saves the session before html', $closeAt !== false && $docAt !== false && $closeAt < $docAt);
+check('staff audit copies user_role into user_level', strpos($audit, "\$_SESSION['user_level'] = (int)\$_SESSION['user_role']") !== false);
+
 $runner = $root . '/tests/error_page_run.php';
 file_put_contents($runner, <<<'PHP'
 <?php

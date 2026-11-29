@@ -12,6 +12,9 @@ error_reporting(E_ALL);
 
 require_once __DIR__ . '/engine/privacy_lib.php';
 privacy_boot_web();
+if (!isset($_SESSION['user_level']) && isset($_SESSION['user_role'])) {
+    $_SESSION['user_level'] = (int)$_SESSION['user_role'];
+}
 require_once __DIR__ . '/engine/attendance_integrity_lib.php';
 require_once __DIR__ . '/engine/error_page.php';
 require_once __DIR__ . '/engine/attendance_audit_lib.php';
@@ -975,6 +978,13 @@ if (!function_exists('sa_render_pager')) {
         echo '</nav></div>';
     }
 }
+if (!isset($_SESSION['user_level']) && isset($_SESSION['user_role'])) {
+    $_SESSION['user_level'] = (int)$_SESSION['user_role'];
+}
+$privacyCsrf = function_exists('privacy_csrf_token') ? privacy_csrf_token() : '';
+if (session_status() === PHP_SESSION_ACTIVE) {
+    session_write_close();
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -1706,10 +1716,8 @@ if (!function_exists('sa_render_pager')) {
 <body class="staff-audit-page">
 
     <?php
-    $privacyCsrf = privacy_csrf_token();
     if (function_exists('generateMenu')) echo generateMenu($pdo);
     echo privacy_banner_html();
-    session_write_close();
     ?>
 
     <div id="status-msg-alert"></div>
@@ -2284,13 +2292,17 @@ if (!function_exists('sa_render_pager')) {
 
         function saHydrateSelfies() {
             if (document.body.classList.contains('hide-selfies')) return;
+            var blank = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
             document.querySelectorAll('#auditTable img.selfie-thumb[data-src]').forEach(function(img) {
                 if (img.getAttribute('data-loaded') === '1') return;
                 var src = img.getAttribute('data-src');
-                if (src) {
-                    img.src = src;
-                    img.setAttribute('data-loaded', '1');
-                }
+                if (!src) return;
+                img.onerror = function() {
+                    img.onerror = null;
+                    img.src = blank;
+                };
+                img.src = src;
+                img.setAttribute('data-loaded', '1');
             });
         }
         function saChangePageSize(sel) {
