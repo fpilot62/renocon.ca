@@ -30,7 +30,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                 unset($_SESSION['contact_prompt']);
             }
 
-            $dest = sip_post_login_url($pdo, $user);
+            $next = sip_safe_login_next($_POST['next'] ?? $_GET['next'] ?? '');
+            $dest = $next ?: sip_website_login_url($user);
             header('Location: ' . $dest);
             exit;
         } else {
