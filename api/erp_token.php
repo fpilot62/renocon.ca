@@ -101,6 +101,10 @@ $jti = (string)$payload['jti'];
 if ($jti === '' || strlen($jti) > 128 || !preg_match('/^[A-Za-z0-9_-]+$/', $jti)) {
     erp_token_fail(401, 'Token is not valid');
 }
+$next = (string)($payload['next'] ?? '');
+if (!sso_next_open($next)) {
+    erp_token_fail(403, 'That page is not open from ERP.');
+}
 if (!sso_consume($jti)) {
     erp_token_fail(401, 'Token was already used');
 }
@@ -136,5 +140,11 @@ try {
 } catch (PDOException $e) {
     erp_token_fail(500, 'Database error');
 }
+
+$next = sso_role_next($next, (int)$user['user_role']);
+if (!sso_safe_path($next)) {
+    erp_token_fail(403, 'That page is not open from ERP.');
+}
+$response['next'] = $next;
 
 echo json_encode($response);

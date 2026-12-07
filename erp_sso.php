@@ -45,31 +45,6 @@ function sso_person_email(int $personId): string {
     return strtolower(trim((string) ($row["email"] ?? "")));
 }
 
-$allowed = [
-    "/sip/active/modules/scheduling/scheduler_view.php",
-    "/daily_report_view.php",
-    "/food_cost_view.php",
-    "/paid_out_report.php",
-    "/inventory/index.php",
-    "/inventory/manage_items.php",
-    "/inventory/add_invoice.php",
-    "/inventory/usage.php",
-    "/inventory/physical_count.php",
-    "/inventory/inventory_report.php",
-    "/payroll_master_ledger.php",
-    "/staff_audit.php",
-    "/manual_pay_entry.php",
-    "/vacation_service_admin.php",
-    "/generate_stat_shifts.php",
-    "/payroll_cra_payments.php",
-    "/generate_t4.php",
-    "/bulk_importer.php",
-    "/export_quickbooks.php",
-    "/employee_hub.php",
-    "/timeoff_requests.php",
-    "/submit_timeoff.php",
-];
-
 $token = (string) ($_GET["token"] ?? "");
 $payload = sso_verify($token, sso_secret());
 if ($payload === null) {
@@ -80,7 +55,7 @@ $queryNext = (string) ($_GET["next"] ?? "");
 if ($queryNext !== "" && $queryNext !== $next) {
     sso_deny("That page is not open from ERP.");
 }
-if (!in_array($next, $allowed, true)) {
+if (!sso_next_open($next)) {
     sso_deny("That page is not open from ERP.");
 }
 if (!sso_consume((string) $payload["jti"])) {
@@ -133,9 +108,7 @@ $_SESSION["user_role"] = (int) $user["user_role"];
 $_SESSION["assigned_site_ids"] = $user["assigned_site_ids"] ?? "";
 $_SESSION["access_scope"] = ((int) $user["user_role"] <= 10) ? "all" : "restricted";
 $_SESSION["active_rid"] = (int) ($user["primary_site_id"] ?? 0);
-if ((int) $user["user_role"] >= 30) {
-    $next = "/sip/active/modules/scheduling/scheduler_view.php";
-}
+$next = sso_role_next($next, (int) $user["user_role"]);
 if (isset($_GET["embed"]) && (string) $_GET["embed"] === "1") {
     $next .= (strpos($next, "?") === false ? "?" : "&") . "embed=1";
 }
