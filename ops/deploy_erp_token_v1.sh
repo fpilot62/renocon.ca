@@ -8,7 +8,10 @@
 #     are new. Absent on the server is the expected base.
 #
 #   bash deploy_erp_token_v1.sh check|dry|go|rollback <ts>
-# go backs up under /root/payroll-daily/pre-erp-token-<ts>.
+# go backs up under /root/payroll-daily/pre-erp-token-v1-<ts>/.
+# There is no database migration, so go does not dump the database.
+# Before swapping files it saves HTTP baselines. After go, run
+# ops/smoke_erp_token_v1.sh <ts> (read-only).
 
 set -euo pipefail
 _ops_dir=$(cd "$(dirname "$0")" && pwd)
@@ -23,6 +26,7 @@ TSARG=${2:-}
 APP=${PAYROLL_APP:-/home/renocon/public_html/payroll}
 BK=${PAYROLL_BK:-/root/payroll-daily}
 WORK=${ERP_TOKEN_WORK:-/root/erp-token-work}
+URL=${PAYROLL_URL:-https://payroll.renocon.ca}
 RAW=${ERP_TOKEN_RAW:-https://raw.githubusercontent.com/fpilot62/renocon.ca}
 PIN=${ERP_TOKEN_PIN:-675f3f7d489d4d1e3974b6f2cbde48077d208a12}
 BASE=${ERP_TOKEN_BASE:-6e0878a7bf00a804054d83f1552817a984160c53}
@@ -65,7 +69,41 @@ fetch_sha() {
   return 0
 }
 
-run_dir() { printf '%s\n' "$BK/pre-erp-token-$1"; }
+run_dir() { printf '%s\n' "$BK/pre-erp-token-v1-$1"; }
+
+probe_line() {
+  local name=$1 method=$2 url=$3 data=${4:-}
+  local body code b64
+  body=$(mktemp)
+  if [[ $method == POST ]]; then
+    code=$(curl -sS -o "$body" -w '%{http_code}' --max-time 30 --connect-timeout 10 \
+      -X POST -H 'Content-Type: application/json' --data "$data" "$url" || true)
+  else
+    code=$(curl -sS -o "$body" -w '%{http_code}' --max-time 30 --connect-timeout 10 \
+      "$url" || true)
+  fi
+  if [[ ! $code =~ ^[0-9]{3}$ ]]; then
+    rm -f "$body"
+    echo "BASELINE_FAIL $name" >&2
+    return 1
+  fi
+  b64=$(head -c 200 "$body" | base64 -w 0)
+  printf '%s %s %s\n' "$name" "$code" "$b64"
+  rm -f "$body"
+}
+
+capture_baseline() {
+  local dest=$1
+  : > "$dest"
+  probe_line login_get GET "$URL/login.php" >> "$dest"
+  probe_line api_login_get GET "$URL/api/login.php" >> "$dest"
+  probe_line api_login_post POST "$URL/api/login.php" '' >> "$dest"
+  probe_line kiosk_get GET "$URL/kiosk.php" >> "$dest"
+  probe_line sw_get GET "$URL/sw.js" >> "$dest"
+  probe_line erp_sso_get GET "$URL/erp_sso.php" >> "$dest"
+  probe_line erp_token_post POST "$URL/api/erp_token.php" '' >> "$dest"
+  probe_line erp_token_get GET "$URL/api/erp_token.php" >> "$dest"
+}
 
 protected_list() {
   local rel
@@ -218,6 +256,12 @@ go() {
     tar -czpf "$dir/files.tgz" --files-from=/dev/null
   fi
   echo "ROLLBACK POINT=$ts"
+  echo "URL=$URL"
+  if ! capture_baseline "$dir/baseline.txt" || [[ $(wc -l < "$dir/baseline.txt" | tr -d ' ') -ne 8 ]]; then
+    echo "Baseline capture failed. Nothing was installed."
+    exit 1
+  fi
+  echo "BASELINE $dir/baseline.txt"
   while IFS= read -r rel; do
     [[ -z $rel ]] && continue
     mkdir -p "$APP/$(dirname "$rel")"
@@ -241,6 +285,7 @@ go() {
   echo "ROLLBACK POINT=$ts"
   echo "$dir/files.tgz"
   echo "rollback: bash /root/deploy_erp_token_v1.sh rollback $ts"
+  echo "smoke: bash /root/smoke_erp_token_v1.sh $ts"
 }
 
 dry() {
