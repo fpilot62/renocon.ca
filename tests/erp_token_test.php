@@ -84,11 +84,63 @@ check('sites are included', isset($decoded['sites'][0]['nick_name']) && $decoded
 $claims = jwt_decode($decoded['token']);
 check('the payroll jwt says password, not pin', is_array($claims) && $claims['auth'] === 'password' && (int)$claims['user_id'] === 10540);
 
+check('time off requests stay allowed', in_array('/timeoff_requests.php', sso_allowed_paths(), true) && sso_next_open('/timeoff_requests.php', []));
+check('submit time off stays allowed', in_array('/submit_timeoff.php', sso_allowed_paths(), true) && sso_next_open('/submit_timeoff.php', []));
+check('a listed page stays open', sso_next_open('/staff_audit.php', []));
+check('a query on a listed page stays open', sso_next_open('/staff_audit.php?week=1', []));
+check('a protocol-relative path is rejected', sso_safe_path('//payroll.renocon.ca/staff_audit.php') === false);
+check('a backslash is rejected', sso_safe_path("/a\\b") === false);
+check('a newline is rejected', sso_safe_path("/a\nb") === false);
+check('a scheme is rejected', sso_safe_path('http://payroll.renocon.ca/staff_audit.php') === false);
+check('a javascript scheme is rejected', sso_safe_path('javascript:alert(1)') === false);
+check('a dot-dot path is rejected', sso_safe_path('/staff_audit.php/../../etc/passwd') === false);
+check('undo_finalization is rejected', sso_safe_path('/undo_finalization.php') === false);
+check('an undo_finalization prefix is rejected', sso_safe_path('/undo_finalization_now.php') === false);
+check('a nested undo_finalization file is rejected', sso_safe_path('/reports/Undo_Finalization.php') === false);
+check('undo_finalization is not an open next', sso_next_open('/undo_finalization.php', []) === false);
+
+$safeRoot = sys_get_temp_dir() . '/sso_safe_' . getmypid();
+mkdir($safeRoot);
+file_put_contents($safeRoot . '/cli_tool.php', "<?php\nosg_cli_only();\n");
+file_put_contents($safeRoot . '/page.php', "<?php\necho 'ok';\n");
+check('an osg_cli_only file is rejected', sso_safe_path('/cli_tool.php', $safeRoot) === false);
+check('a normal file is allowed by the safe-path check', sso_safe_path('/page.php', $safeRoot));
+unlink($safeRoot . '/cli_tool.php');
+unlink($safeRoot . '/page.php');
+rmdir($safeRoot);
+
+$menu = json_encode([
+    'groups' => [[
+        'links' => [
+            ['path' => '/from_menu.php'],
+            ['path' => '//evil.example/x'],
+            ['path' => '/undo_finalization.php'],
+            ['path' => '/nested/../secret.php'],
+            ['path' => '/from_menu.php?tab=1'],
+        ],
+    ]],
+]);
+$manifest = sso_manifest_paths($menu);
+check('the manifest keeps a safe path', isset($manifest['/from_menu.php']));
+check('the manifest drops a protocol-relative path', !isset($manifest['//evil.example/x']));
+check('the manifest drops undo_finalization', !isset($manifest['/undo_finalization.php']));
+check('the manifest drops a dot-dot path', !isset($manifest['/nested/../secret.php']));
+check('a menu path is open', sso_next_open('/from_menu.php', $manifest));
+check('a menu path with a query is open', sso_next_open('/from_menu.php?tab=1', $manifest));
+check('an unlisted path stays closed', sso_next_open('/not_listed.php', $manifest) === false);
+check('an empty manifest document adds nothing', sso_manifest_paths('') === []);
+check('staff land on the scheduler', sso_role_next('/staff_audit.php', 30) === '/sip/active/modules/scheduling/scheduler_view.php');
+check('an admin keeps the signed page', sso_role_next('/staff_audit.php', 20) === '/staff_audit.php');
+check('the scheduler path is open', sso_next_open(sso_role_next('/staff_audit.php', 40), []));
+
 $sso = file_get_contents(__DIR__ . '/../erp_sso.php');
-check('time off requests are on the ERP allow-list', strpos($sso, '"/timeoff_requests.php"') !== false);
-check('submit time off is on the ERP allow-list', strpos($sso, '"/submit_timeoff.php"') !== false);
+check('the browser hop uses the shared next gate', strpos($sso, 'sso_next_open($next)') !== false);
 $endpoint = file_get_contents(__DIR__ . '/../api/erp_token.php');
+$gateAt = strpos($endpoint, 'sso_next_open');
+$consumeAt = strpos($endpoint, 'sso_consume');
 check('the endpoint does not log the token', strpos($endpoint, 'error_log') === false);
+check('the token exchange gates next before consuming it', $gateAt !== false && $consumeAt !== false && $gateAt < $consumeAt);
+check('a passed next is returned', strpos($endpoint, "\$response['next']") !== false);
 check('login.php was not switched to the helper', strpos(file_get_contents(__DIR__ . '/../api/login.php'), 'payroll_mobile_login_response') === false);
 
 foreach (['api/erp_token.php', 'api/payroll_login_response.php', 'engine/erp_sso_lib.php', 'erp_sso.php', 'api/login.php'] as $rel) {
