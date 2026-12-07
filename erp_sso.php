@@ -26,76 +26,7 @@ function sso_no_access(): void {
     exit;
 }
 
-function sso_b64(string $text): string {
-    $pad = strlen($text) % 4;
-    if ($pad) {
-        $text .= str_repeat("=", 4 - $pad);
-    }
-    $raw = base64_decode(strtr($text, "-_", "+/"), true);
-    return $raw === false ? "" : $raw;
-}
-
-function sso_secret(): string {
-    $env = getenv("ERP_SSO_SECRET");
-    if (is_string($env) && trim($env) !== "") {
-        return trim($env);
-    }
-    $path = "/home/renocon/apps/erp/data/sso.key";
-    if (!is_readable($path)) {
-        return "";
-    }
-    return trim((string) file_get_contents($path));
-}
-
-function sso_verify(string $token, string $key): ?array {
-    if ($key === "" || strpos($token, ".") === false) {
-        return null;
-    }
-    [$bodyB64, $sigB64] = explode(".", $token, 2);
-    $body = sso_b64($bodyB64);
-    $sig = sso_b64($sigB64);
-    if ($body === "" || $sig === "") {
-        return null;
-    }
-    $expected = hash_hmac("sha256", $body, $key, true);
-    if (strlen($sig) !== strlen($expected) || !hash_equals($expected, $sig)) {
-        return null;
-    }
-    $values = explode("\n", $body);
-    $fields = ["aud", "exp", "jti", "username", "books_org_id", "payroll_org_id", "payroll_user_id", "erp_person_id", "next"];
-    if (count($values) !== count($fields)) {
-        return null;
-    }
-    $payload = array_combine($fields, $values);
-    if ($payload["aud"] !== "payroll" || (int) $payload["exp"] < time()) {
-        return null;
-    }
-    return $payload;
-}
-
-function sso_consume(string $jti): bool {
-    $path = "/home/renocon/apps/erp/data/erp.db";
-    if (!is_file($path)) {
-        return false;
-    }
-    $db = new SQLite3($path);
-    $db->busyTimeout(5000);
-    $db->exec("BEGIN IMMEDIATE");
-    $stmt = $db->prepare("SELECT exp, used FROM sso_nonce WHERE jti = :jti");
-    $stmt->bindValue(":jti", $jti, SQLITE3_TEXT);
-    $row = $stmt->execute()->fetchArray(SQLITE3_ASSOC);
-    if (!$row || (int) $row["used"] === 1 || (int) $row["exp"] < time()) {
-        $db->exec("ROLLBACK");
-        $db->close();
-        return false;
-    }
-    $update = $db->prepare("UPDATE sso_nonce SET used = 1 WHERE jti = :jti");
-    $update->bindValue(":jti", $jti, SQLITE3_TEXT);
-    $update->execute();
-    $db->exec("COMMIT");
-    $db->close();
-    return true;
-}
+require_once __DIR__ . "/engine/erp_sso_lib.php";
 
 function sso_person_email(int $personId): string {
     if ($personId <= 0) {
@@ -135,6 +66,8 @@ $allowed = [
     "/bulk_importer.php",
     "/export_quickbooks.php",
     "/employee_hub.php",
+    "/timeoff_requests.php",
+    "/submit_timeoff.php",
 ];
 
 $token = (string) ($_GET["token"] ?? "");
